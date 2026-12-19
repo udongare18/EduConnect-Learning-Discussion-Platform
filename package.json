@@ -1,0 +1,37 @@
+{
+  "name": "educonnect-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm:dev --workspace backend\" \"npm:dev --workspace frontend\"",
+    "dev:backend": "npm run dev --workspace backend",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "db:create": "npm run db:create --workspace backend",
+    "db:migrate": "npm run db:migrate --workspace backend",
+    "db:test:migrate": "npm run db:test:migrate --workspace backend",
+    "db:seed": "npm run db:seed --workspace backend",
+    "test": "npm run test:frontend && npm run test:api && npm run test:db",
+    "test:frontend": "npm run test --workspace frontend",
+    "test:api": "npm run test:api --workspace backend",
+    "test:db": "npm run test:db --workspace backend",
+    "build": "npm run build --workspace frontend",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "concurrently": "10.1.0",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "prettier": "3.10.3"
+  }
+}
