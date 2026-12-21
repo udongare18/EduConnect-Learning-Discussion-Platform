@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { apolloClient } from './apollo/client.js';
 import App from './App.jsx';
 
 afterEach(() => {
@@ -83,6 +84,321 @@ describe('EduConnect routes and authentication forms', () => {
     expect(await screen.findByRole('heading', { name: 'Welcome back, Taylor.' }))
       .toBeInTheDocument();
     await waitFor(() => expect(window.fetch).toHaveBeenCalled());
+  });
+
+  it('renders lessons when a quiz exists but the student has no active attempt', async () => {
+    window.history.pushState({}, '', '/learn/course-id');
+    window.sessionStorage.setItem('educonnect-access-token', 'learning-test-token');
+    const mockResponse = (data) =>
+      new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const course = {
+      __typename: 'Course',
+      id: 'course-id',
+      title: 'GraphQL Fundamentals',
+      description: 'Learn GraphQL.',
+      difficulty: 'INTERMEDIATE',
+      thumbnailUrl: null,
+      estimatedMinutes: 30,
+      enrollmentCount: 1,
+      lessonCount: 1,
+      category: { __typename: 'Category', id: 'category-id', name: 'Computer Science' },
+      instructor: { __typename: 'User', id: 'instructor-id', fullName: 'Instructor' },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, options) => {
+        const { query } = JSON.parse(options.body);
+        if (query.includes('query CurrentUser')) {
+          return mockResponse({
+            me: {
+              __typename: 'User',
+              id: 'student-id',
+              fullName: 'Taylor Student',
+              email: 'taylor@example.edu',
+              role: 'STUDENT',
+              isActive: true,
+              profile: {
+                __typename: 'UserProfile',
+                avatarUrl: null,
+                bio: '',
+                institution: '',
+                program: '',
+              },
+            },
+          });
+        }
+        if (query.includes('query CourseLessons')) {
+          return mockResponse({
+            course: {
+              __typename: 'Course',
+              id: course.id,
+              lessons: [{
+                __typename: 'Lesson',
+                id: 'lesson-id',
+                title: 'Lesson one',
+                description: 'First lesson',
+                content: 'Lesson content is visible.',
+                videoUrl: null,
+                estimatedMinutes: 10,
+                sequenceNumber: 1,
+                isCompleted: false,
+              }],
+            },
+          });
+        }
+        if (query.includes('query MyEnrollments')) {
+          return mockResponse({
+            myEnrollments: [{
+              __typename: 'Enrollment',
+              id: 'enrollment-id',
+              status: 'ACTIVE',
+              enrolledAt: '2026-01-01T00:00:00Z',
+              course,
+              progress: {
+                __typename: 'CourseProgress',
+                completedLessons: 0,
+                totalLessons: 1,
+                progressPercentage: 0,
+                isComplete: false,
+              },
+            }],
+          });
+        }
+        if (query.includes('query StudentQuiz')) {
+          return mockResponse({
+            studentQuiz: {
+              __typename: 'StudentQuiz',
+              id: 'quiz-id',
+              courseId: course.id,
+              title: 'Course quiz',
+              description: '',
+              passingPercentage: 70,
+              durationMinutes: null,
+              isRequired: true,
+              questions: [],
+              activeAttempt: null,
+              attempts: [],
+            },
+          });
+        }
+        if (query.includes('query Course(')) {
+          return mockResponse({
+            course: {
+              ...course,
+              isPublished: true,
+              learningObjectives: [],
+              prerequisites: [],
+            },
+          });
+        }
+        throw new Error(`Unexpected GraphQL operation: ${query}`);
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByText('Lesson content is visible.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Course quiz' })).toBeInTheDocument();
+  });
+
+  it('refreshes enrolled-course discussions and supports post and reply actions', async () => {
+    await apolloClient.clearStore();
+    window.history.pushState({}, '', '/feed');
+    window.sessionStorage.setItem('educonnect-access-token', 'discussion-feed-test-token');
+    let feedRequests = 0;
+    const commentInputs = [];
+    const mockResponse = (data) =>
+      new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const course = {
+      __typename: 'Course',
+      id: 'enrolled-course-id',
+      title: 'Enrolled course',
+      description: 'Course for the discussion feed test.',
+      difficulty: 'BEGINNER',
+      thumbnailUrl: null,
+      estimatedMinutes: 30,
+      enrollmentCount: 1,
+      lessonCount: 1,
+      category: { __typename: 'Category', id: 'category-id', name: 'Academic Skills' },
+      instructor: { __typename: 'User', id: 'instructor-id', fullName: 'Instructor' },
+    };
+    const secondCourse = { ...course, id: 'second-enrolled-course-id', title: 'Second enrolled course' };
+    const post = {
+      __typename: 'DiscussionPost',
+      id: 'enrolled-course-post',
+      title: 'Conversation from an enrolled course',
+      content: 'This discussion should appear in both places.',
+      status: 'VISIBLE',
+      likeCount: 0,
+      commentCount: 1,
+      viewerHasLiked: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      course: { __typename: 'Course', id: course.id, title: course.title },
+      author: {
+        __typename: 'User',
+        id: 'author-id',
+        fullName: 'Morgan Learner',
+        profile: { __typename: 'UserProfile', avatarUrl: null },
+      },
+      comments: [{
+        __typename: 'DiscussionComment',
+        id: 'parent-comment-id',
+        content: 'What did you think of the lesson?',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: 'VISIBLE',
+        author: { __typename: 'User', id: 'comment-author-id', fullName: 'Taylor Student' },
+        replies: [],
+      }],
+    };
+    const secondPost = {
+      ...post,
+      id: 'second-enrolled-course-post',
+      title: 'Conversation from a second enrolled course',
+      course: {
+      __typename: 'Course',
+      id: secondCourse.id,
+      title: secondCourse.title,
+      },
+      comments: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, options) => {
+        const { query, variables } = JSON.parse(options.body);
+        if (query.includes('query CurrentUser')) {
+          return mockResponse({
+            me: {
+              __typename: 'User',
+              id: 'student-id',
+              fullName: 'Taylor Student',
+              email: 'taylor@example.edu',
+              role: 'STUDENT',
+              isActive: true,
+              profile: {
+                __typename: 'UserProfile',
+                avatarUrl: null,
+                bio: '',
+                institution: '',
+                program: '',
+              },
+            },
+          });
+        }
+        if (query.includes('query DiscussionFeed')) {
+          feedRequests += 1;
+          return mockResponse({
+            personalizedFeed: {
+              __typename: 'DiscussionPostConnection',
+              nodes: feedRequests === 1 ? [] : [post, secondPost],
+              totalCount: feedRequests === 1 ? 0 : 2,
+            },
+          });
+        }
+        if (query.includes('query MyEnrollments')) {
+          return mockResponse({
+            myEnrollments: [{
+              __typename: 'Enrollment',
+              id: 'enrollment-id',
+              status: 'ACTIVE',
+              enrolledAt: '2026-01-01T00:00:00Z',
+              course,
+              progress: {
+                __typename: 'CourseProgress',
+                completedLessons: 0,
+                totalLessons: 1,
+                progressPercentage: 0,
+                isComplete: false,
+              },
+            }, {
+              __typename: 'Enrollment',
+              id: 'second-enrollment-id',
+              status: 'ACTIVE',
+              enrolledAt: '2026-01-01T00:00:00Z',
+              course: secondCourse,
+              progress: {
+                __typename: 'CourseProgress',
+                completedLessons: 0,
+                totalLessons: 1,
+                progressPercentage: 0,
+                isComplete: false,
+              },
+            }],
+          });
+        }
+        if (query.includes('query StudentDashboard')) {
+          return mockResponse({
+            studentDashboard: {
+              __typename: 'StudentDashboard',
+              totalEnrollments: 1,
+              inProgressCourses: 1,
+              completedCourses: 0,
+              overallProgress: 0,
+              recentEnrollments: [],
+              recentActivity: [post, secondPost],
+            },
+          });
+        }
+        if (query.includes('mutation LikePost')) {
+          return mockResponse({ likePost: true });
+        }
+        if (query.includes('mutation UnlikePost')) {
+          return mockResponse({ unlikePost: true });
+        }
+        if (query.includes('mutation AddComment')) {
+          commentInputs.push(variables.input);
+          return mockResponse({
+            addComment: { __typename: 'DiscussionComment', id: 'new-comment-id', content: variables.input.content },
+          });
+        }
+        throw new Error(`Unexpected GraphQL operation: ${query}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'It’s quiet here — for now.' }))
+      .toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Dashboard' }));
+    expect(await screen.findByRole('heading', { name: 'Conversation from an enrolled course' }))
+      .toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'View feed' }));
+
+    expect(await screen.findByRole('heading', { name: 'Conversation from an enrolled course' }))
+      .toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Conversation from a second enrolled course' }))
+      .toBeInTheDocument();
+    expect(feedRequests).toBe(2);
+    const firstPostCard = screen
+      .getByRole('heading', { name: 'Conversation from an enrolled course' })
+      .closest('article');
+    const firstPost = within(firstPostCard);
+
+    await user.click(firstPost.getByRole('button', { name: '0 likes' }));
+    expect(firstPost.getByRole('button', { name: '1 likes' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(firstPost.getByRole('button', { name: '1 likes' }));
+    expect(firstPost.getByRole('button', { name: '0 likes' })).toHaveAttribute('aria-pressed', 'false');
+
+    await user.type(firstPost.getByLabelText('Write a comment'), 'A new comment');
+    await user.click(firstPost.getByRole('button', { name: 'Comment' }));
+    await screen.findByText('Your comment was added.');
+    expect(commentInputs[0]).toMatchObject({ postId: post.id, content: 'A new comment' });
+
+    await user.click(firstPost.getByRole('button', { name: 'Reply', exact: true }));
+    await user.type(firstPost.getByLabelText('Write a reply'), 'A reply to the comment');
+    await user.click(firstPost.getByRole('button', { name: 'Reply', exact: true }));
+    await screen.findByText('Your reply was added.');
+    expect(commentInputs[1]).toMatchObject({
+      postId: post.id,
+      parentCommentId: 'parent-comment-id',
+      content: 'A reply to the comment',
+    });
   });
 
   it('passes the selected category ID with all course filters and hides stale results', async () => {

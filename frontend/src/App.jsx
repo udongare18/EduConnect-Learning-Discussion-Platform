@@ -948,7 +948,7 @@ function QuizAttemptPanel({ courseId, canAttempt, isCourseComplete }) {
 
   const activeQuestion = quiz.questions[questionIndex];
   const latestAttempt = quiz.attempts.find((item) => item.status === 'SUBMITTED');
-  const timeLeft = timerState?.attemptId === attempt?.id
+  const timeLeft = timerState && timerState.attemptId === attempt?.id
     ? timerState.remaining
     : null;
   const displayTime = !attempt?.expiresAt
@@ -1431,14 +1431,13 @@ function PostCard({
 }) {
   const [reactionOverride, setReactionOverride] = useState(null);
   const [comment, setComment] = useState('');
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [replyContent, setReplyContent] = useState('');
   const { notify, notifyError } = useToast();
   const [likePost, likeState] = useMutation(LIKE_POST_MUTATION);
   const [unlikePost, unlikeState] = useMutation(UNLIKE_POST_MUTATION);
   const [addComment, commentState] = useMutation(ADD_COMMENT_MUTATION, {
-    refetchQueries: [
-      { query: DISCUSSION_FEED_QUERY, variables: { page: 1, pageSize: 20 } },
-      STUDENT_DASHBOARD_QUERY,
-    ],
+    refetchQueries: [{ query: DISCUSSION_FEED_QUERY, variables: { page: 1, pageSize: 20 } }],
   });
 
   const overrideMatchesPost = reactionOverride
@@ -1477,6 +1476,27 @@ function PostCard({
     }
   }
 
+  async function submitReply(event, parentCommentId) {
+    event.preventDefault();
+    if (!replyContent.trim()) return;
+    try {
+      await addComment({
+        variables: {
+          input: {
+            postId: post.id,
+            parentCommentId,
+            content: replyContent.trim(),
+          },
+        },
+      });
+      setReplyContent('');
+      setReplyingTo(null);
+      notify('Your reply was added.');
+    } catch (error) {
+      notifyError(userFacingErrorMessage(error));
+    }
+  }
+
   return (
     <article className={compact ? 'post-card post-compact' : 'post-card'}>
       <div className="post-header">
@@ -1500,7 +1520,47 @@ function PostCard({
       )}
       {!compact && (post.status === 'VISIBLE' || canModerate) ? (
         <>
-          {post.comments.length ? <div className="comments-list">{post.comments.map((item) => <div className="comment-item" key={item.id}><span className="comment-avatar">{item.author.fullName.slice(0, 1)}</span><div><CommentText comment={item} canModerate={canModerate} onModerate={onModerateComment} />{item.replies.map((reply) => <div className="reply-item" key={reply.id}><CommentText comment={reply} canModerate={canModerate} onModerate={onModerateComment} /></div>)}</div></div>)}</div> : null}
+          {post.comments.length ? (
+            <div className="comments-list">
+              {post.comments.map((item) => (
+                <div className="comment-item" key={item.id}>
+                  <span className="comment-avatar">{item.author.fullName.slice(0, 1)}</span>
+                  <div>
+                    <CommentText comment={item} canModerate={canModerate} onModerate={onModerateComment} />
+                    {item.replies.map((reply) => (
+                      <div className="reply-item" key={reply.id}>
+                        <CommentText comment={reply} canModerate={canModerate} onModerate={onModerateComment} />
+                      </div>
+                    ))}
+                    {!canModerate && post.status === 'VISIBLE' && item.status === 'VISIBLE' ? (
+                      <>
+                        <button
+                          className="button button-subtle button-small"
+                          type="button"
+                          onClick={() => setReplyingTo(replyingTo === item.id ? null : item.id)}
+                        >
+                          {replyingTo === item.id ? 'Cancel reply' : 'Reply'}
+                        </button>
+                        {replyingTo === item.id ? (
+                          <form className="comment-form" onSubmit={(event) => submitReply(event, item.id)}>
+                            <label className="sr-only" htmlFor={`reply-${item.id}`}>Write a reply</label>
+                            <input
+                              id={`reply-${item.id}`}
+                              value={replyContent}
+                              onChange={(event) => setReplyContent(event.target.value)}
+                              placeholder="Write a reply…"
+                              maxLength={2000}
+                            />
+                            <button className="button button-subtle button-small" type="submit" disabled={commentState.loading || !replyContent.trim()}>Reply</button>
+                          </form>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {!canModerate && post.status === 'VISIBLE' ? <form className="comment-form" onSubmit={submitComment}><label className="sr-only" htmlFor={`comment-${post.id}`}>Write a comment</label><input id={`comment-${post.id}`} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add to the conversation…" maxLength={2000} /><button className="button button-subtle button-small" type="submit" disabled={commentState.loading || !comment.trim()}>Comment</button></form> : null}
         </>
       ) : null}
@@ -1512,6 +1572,7 @@ function FeedPage() {
   const { user } = useAuth();
   const { data, loading, error, fetchMore } = useQuery(DISCUSSION_FEED_QUERY, {
     variables: { page: 1, pageSize: 20 },
+    fetchPolicy: 'network-only',
   });
   const { data: enrollmentsData } = useQuery(MY_ENROLLMENTS_QUERY, {
     skip: user.role !== 'STUDENT',
